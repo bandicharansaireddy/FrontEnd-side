@@ -2,59 +2,73 @@ import React, { createContext, useContext, useEffect, useMemo, useState } from '
 import { Link, Navigate, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import { ArrowRight, Sprout } from 'lucide-react'
 import { api, getApiErrorMessage } from './api'
+import { isAxiosError } from 'axios'
 
-export type AuthUser = { id: number; fullName: string; email: string; mobile: string; role: string; createdAt: string }
-type AuthPayload = { accessToken: string; user: AuthUser }
+export type AuthUser = { id: number; username: string; fullName: string; email: string; mobile: string | null; role: string; createdAt: string }
+type AuthPayload = { user: AuthUser }
 type AuthContextValue = {
-  user: AuthUser | null; accessToken: string | null; resetToken: string | null;
+  user: AuthUser | null; resetToken: string | null;
   authReady: boolean;
   accept: (payload: AuthPayload) => void; logout: () => Promise<void>; setResetToken: (token: string | null) => void
 }
 const AuthContext = createContext<AuthContextValue | null>(null)
 let startupRefresh: Promise<AuthPayload> | null = null
 let accessRefresh: Promise<AuthPayload> | null = null
+function refreshSession() {
+  if (!accessRefresh) {
+    accessRefresh = api.post('/auth/refresh?cookieOnly=true')
+      .then(() => api.get<AuthUser>('/auth/me')).then(({ data }) => ({ user: data })).finally(() => { accessRefresh = null })
+  }
+  return accessRefresh
+}
 export const useAuth = () => { const value = useContext(AuthContext); if (!value) throw new Error('Auth context missing'); return value }
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<AuthUser | null>(null)
-  const [accessToken, setAccessToken] = useState<string | null>(null)
   const [resetToken, setResetToken] = useState<string | null>(null)
   const [authReady, setAuthReady] = useState(false)
-  const accept = (payload: AuthPayload) => { setUser(payload.user); setAccessToken(payload.accessToken) }
+  const accept = (payload: AuthPayload) => setUser(payload.user)
+
   useEffect(() => {
-    const interceptor = api.interceptors.request.use(config => {
-      if (accessToken) config.headers.Authorization = `Bearer ${accessToken}`
-      return config
-    })
-    const responseInterceptor = api.interceptors.response.use(response => response, async error => {
+    const interceptor = api.interceptors.response.use(response => response, async error => {
       const config = error.config as (typeof error.config & { _retried?: boolean }) | undefined
       const url = config?.url || ''
-      const isAuthEntry = ['/auth/login','/auth/register','/auth/refresh','/auth/logout','/auth/forgot-password','/auth/verify-otp','/auth/reset-password'].some(path => url.includes(path))
-      if (error.response?.status !== 401 || !config || config._retried || isAuthEntry) throw error
+      if (error.response?.status !== 401 || !config || config._retried ||
+          url.startsWith('/auth/') || url === '/users/register') throw error
       config._retried = true
       try {
-        if (!accessRefresh) accessRefresh = api.post<AuthPayload>('/auth/refresh').then(({ data }) => data).finally(() => { accessRefresh = null })
-        const payload = await accessRefresh
-        accept(payload)
-        config.headers.Authorization = `Bearer ${payload.accessToken}`
-        return api.request(config)
+        accept(await refreshSession())
       } catch (refreshError) {
-        setUser(null); setAccessToken(null)
+        if (isAxiosError(refreshError) && refreshError.response?.status === 401) setUser(null)
         throw refreshError
       }
+      return api.request(config)
     })
-    return () => { api.interceptors.request.eject(interceptor); api.interceptors.response.eject(responseInterceptor) }
-  }, [accessToken])
+    return () => api.interceptors.response.eject(interceptor)
+  }, [])
+
   useEffect(() => {
     let alive = true
-    if (!startupRefresh) startupRefresh = api.post<AuthPayload>('/auth/refresh').then(({ data }) => data).finally(() => { startupRefresh = null })
-    startupRefresh.then(payload => { if (alive) accept(payload) }).catch(() => { /* No stored credentials; remain signed out. */ }).finally(() => { if (alive) setAuthReady(true) })
+    if (!startupRefresh) {
+      startupRefresh = api.get<AuthUser>('/auth/me').then(({ data }) => ({ user: data }))
+        .catch(error => {
+          if (error.response?.status !== 401) throw error
+          return refreshSession()
+        }).finally(() => { startupRefresh = null })
+    }
+    startupRefresh.then(payload => { if (alive) accept(payload) })
+      .catch(() => { /* Remain signed out without a usable session. */ })
+      .finally(() => { if (alive) setAuthReady(true) })
     return () => { alive = false }
   }, [])
+
   const logout = async () => {
-    try { await api.post('/auth/logout') } finally { setAccessToken(null); setUser(null); setResetToken(null) }
+    if (accessRefresh) await accessRefresh.catch(() => undefined)
+    await api.post('/auth/logout')
+    setUser(null)
+    setResetToken(null)
   }
-  const value = useMemo(() => ({ user, accessToken, resetToken, authReady, accept, logout, setResetToken }), [user, accessToken, resetToken, authReady])
+  const value = useMemo(() => ({ user, resetToken, authReady, accept, logout, setResetToken }), [user, resetToken, authReady])
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>
 }
 
@@ -66,7 +80,7 @@ export function ProtectedRoute({ children }: { children: React.ReactNode }) {
 export function AdminRoute({ children }: { children: React.ReactNode }) {
   const { user, authReady } = useAuth()
   if (!authReady) return <main className="page-shell empty-state" role="status">Checking your account…</main>
-  return user?.role === 'ADMIN' ? <>{children}</> : <Navigate to={user ? '/account' : '/login'} replace />
+  return user?.role === 'ADMIN' ? <>{children}</> : <Navigate to="/admin/login" replace state={{ adminDenied: Boolean(user) }} />
 }
 
 function AuthFrame({ eyebrow, title, copy, children }: { eyebrow: string; title: React.ReactNode; copy: string; children: React.ReactNode }) {
@@ -80,12 +94,64 @@ function ErrorNotice({ message }: { message: string }) { return message ? <p cla
 export function LoginPage() {
   const { accept } = useAuth(); const navigate = useNavigate(); const location = useLocation()
   const [identifier,setIdentifier]=useState(''); const [password,setPassword]=useState(''); const [busy,setBusy]=useState(false); const [error,setError]=useState('')
-  return <AuthFrame eyebrow="WELCOME BACK" title={<>Good to see<br/><em>you again.</em></>} copy="Your next good meal is just a few fresh picks away.">{location.state?.from==='/checkout'&&<p className="auth-success">Sign in or create an account to place your order. Your basket is saved.</p>}<form className="auth-form" onSubmit={async e=>{e.preventDefault();setBusy(true);setError('');try{const {data}=await api.post<AuthPayload>('/auth/login',{identifier,password});accept(data);navigate(location.state?.from||'/account',{replace:true})}catch(err){setError(getApiErrorMessage(err,'Could not sign in. Check your details and try again.'))}finally{setBusy(false)}}}><AuthField label="EMAIL OR MOBILE NUMBER" autoComplete="username" required value={identifier} onChange={e=>setIdentifier(e.target.value)}/><AuthField label="PASSWORD" type="password" autoComplete="current-password" required value={password} onChange={e=>setPassword(e.target.value)}/><div className="auth-row"><Link to="/forgot-password">Forgot password?</Link><span>Secure sign-in</span></div><ErrorNotice message={error}/><button className="button button-dark auth-submit" disabled={busy}>{busy?'SIGNING YOU IN…':'SIGN IN'} <ArrowRight size={17}/></button><p className="auth-switch">New around here? <Link to="/register" state={{from:location.state?.from}}>Make an account</Link></p></form></AuthFrame>
+  return <AuthFrame eyebrow="WELCOME BACK" title={<>Good to see<br/><em>you again.</em></>} copy="Your next good meal is just a few fresh picks away.">{location.state?.registered&&<p className="auth-success" role="status">Account created. Sign in to continue.</p>}{location.state?.from==='/checkout'&&<p className="auth-success">Sign in or create an account to place your order. Your basket is saved.</p>}<form className="auth-form" onSubmit={async e=>{e.preventDefault();setBusy(true);setError('');try{await api.post('/auth/login',{username:identifier.trim(),password});const {data}=await api.get<AuthUser>('/auth/me');accept({user:data});navigate(data.role==='ADMIN'?'/admin':location.state?.from==='/cart'?'/cart':location.state?.from==='/checkout'?'/checkout':'/customerhome',{replace:true})}catch(err){setError(getApiErrorMessage(err,'Could not sign in. Check your details and try again.'))}finally{setBusy(false)}}}><AuthField label="USERNAME, EMAIL OR MOBILE NUMBER" autoComplete="username" required value={identifier} onChange={e=>setIdentifier(e.target.value)}/><AuthField label="PASSWORD" type="password" autoComplete="current-password" required value={password} onChange={e=>setPassword(e.target.value)}/><div className="auth-row"><Link to="/forgot-password">Forgot password?</Link><span>Secure sign-in</span></div><ErrorNotice message={error}/><button className="button button-dark auth-submit" disabled={busy}>{busy?'SIGNING YOU IN…':'SIGN IN'} <ArrowRight size={17}/></button><p className="auth-switch" style={{position: 'relative'}}>New user? <Link to="/register" state={{from:location.state?.from}}>Sign up here</Link><span style={{position: 'absolute', top: 'calc(100% + 8px)', insetInline: 0}}><Link to="/admin/login">Login as Admin</Link></span></p></form></AuthFrame>
+}
+
+export function AdminLoginPage() {
+  const { user, authReady, accept } = useAuth()
+  const navigate = useNavigate()
+  const location = useLocation()
+  const [username, setUsername] = useState('')
+  const [password, setPassword] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState(location.state?.adminDenied ? 'Access denied' : '')
+
+  if (!authReady) return <main className="page-shell empty-state" role="status">Checking your account…</main>
+  if (user?.role === 'ADMIN') return <Navigate to="/admin" replace />
+
+  async function submit(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (busy) return
+    if (!username.trim() || !password) {
+      setError('Enter your username and password.')
+      return
+    }
+    setBusy(true)
+    setError('')
+    try {
+      await api.post('/auth/login', { username: username.trim(), password, admin: true })
+      const { data } = await api.get<AuthUser>('/auth/me')
+      if (data.role !== 'ADMIN') {
+        setError('Access denied')
+        return
+      }
+      accept({ user: data })
+      navigate('/admin', { replace: true })
+    } catch (cause) {
+      setError(getApiErrorMessage(cause, 'Could not sign in. Please try again.'))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return <AuthFrame eyebrow="ADMIN ACCESS" title={<>Admin Login</>} copy="Sign in to manage FreshMart.">
+    <form className="auth-form" onSubmit={submit}>
+      <AuthField label="USERNAME" autoComplete="username" required maxLength={40}
+        value={username} onChange={event => setUsername(event.target.value)} />
+      <AuthField label="PASSWORD" type="password" autoComplete="current-password" required maxLength={72}
+        value={password} onChange={event => setPassword(event.target.value)} />
+      <ErrorNotice message={error} />
+      <button className="button button-dark auth-submit" disabled={busy}>
+        {busy ? 'SIGNING YOU IN…' : 'SIGN IN'} <ArrowRight size={17}/>
+      </button>
+      <p className="auth-switch">Not an admin? <Link to="/login">Login as user</Link></p>
+    </form>
+  </AuthFrame>
 }
 
 export function RegisterPage() {
-  const { accept }=useAuth();const navigate=useNavigate();const location=useLocation();const [busy,setBusy]=useState(false);const [error,setError]=useState('')
-  return <AuthFrame eyebrow="JOIN THE MARKET" title={<>Let’s get<br/><em>you fresh.</em></>} copy="Create an account for easier market runs and a little more good in your day.">{location.state?.from==='/checkout'&&<p className="auth-success">Create your account to place the order. Your basket is saved.</p>}<form className="auth-form" onSubmit={async e=>{e.preventDefault();const form=new FormData(e.currentTarget);const values=Object.fromEntries(form.entries());setBusy(true);setError('');try{const {data}=await api.post<AuthPayload>('/auth/register',values);accept(data);navigate(location.state?.from||'/account',{replace:true})}catch(err){setError(getApiErrorMessage(err,'Could not create your account. Please try again.'))}finally{setBusy(false)}}}><AuthField label="FULL NAME" name="fullName" autoComplete="name" minLength={3} maxLength={100} required/><AuthField label="EMAIL ADDRESS" name="email" type="email" autoComplete="email" maxLength={254} required/><AuthField label="MOBILE NUMBER" name="mobile" type="tel" inputMode="numeric" pattern="[0-9]{10}" maxLength={10} autoComplete="tel" required/><AuthField label="PASSWORD" name="password" type="password" minLength={8} maxLength={72} autoComplete="new-password" pattern="(?=.*[a-z])(?=.*[A-Z])(?=.*[0-9])(?=.*[^A-Za-z0-9]).{8,72}" title="Use uppercase, lowercase, a number, and a special character" required/><AuthField label="CONFIRM PASSWORD" name="confirmPassword" type="password" minLength={8} maxLength={72} autoComplete="new-password" required/><ErrorNotice message={error}/><button className="button button-dark auth-submit" disabled={busy}>{busy?'CREATING ACCOUNT…':'CREATE ACCOUNT'} <ArrowRight size={17}/></button><p className="auth-switch">Already have an account? <Link to="/login" state={{from:location.state?.from}}>Sign in</Link></p></form></AuthFrame>
+  const navigate=useNavigate();const location=useLocation();const [busy,setBusy]=useState(false);const [error,setError]=useState('')
+  return <AuthFrame eyebrow="JOIN THE MARKET" title={<>Let’s get<br/><em>you fresh.</em></>} copy="Create an account for easier market runs and a little more good in your day.">{location.state?.from==='/checkout'&&<p className="auth-success">Create your account to place the order. Your basket is saved.</p>}<form className="auth-form" onSubmit={async e=>{e.preventDefault();const form=new FormData(e.currentTarget);const values=Object.fromEntries(form.entries());setBusy(true);setError('');try{if(values.password!==values.confirmPassword){setError('Passwords must match');return}await api.post('/users/register',{username:values.username,email:values.email,password:values.password,fullName:values.fullName,mobile:values.mobile});navigate('/login',{replace:true,state:{from:location.state?.from,registered:true}})}catch(err){setError(getApiErrorMessage(err,'Could not create your account. Please try again.'))}finally{setBusy(false)}}}><AuthField label="USERNAME" name="username" autoComplete="username" minLength={3} maxLength={40} pattern={"[a-zA-Z0-9][a-zA-Z0-9_\\-]{2,39}"} required/><AuthField label="FULL NAME" name="fullName" autoComplete="name" minLength={3} maxLength={100} required/><AuthField label="EMAIL ADDRESS" name="email" type="email" autoComplete="email" maxLength={254} required/><AuthField label="MOBILE NUMBER" name="mobile" type="tel" inputMode="numeric" pattern="[0-9]{10}" maxLength={10} autoComplete="tel" required/><AuthField label="PASSWORD" name="password" type="password" minLength={6} maxLength={72} autoComplete="new-password" pattern="(?=.*[a-z])(?=.*[A-Z])(?=.*[0-9])(?=.*[^A-Za-z0-9]).{6,72}" title="Use uppercase, lowercase, a number, and a special character. A longer password is recommended." required/><AuthField label="CONFIRM PASSWORD" name="confirmPassword" type="password" minLength={6} maxLength={72} autoComplete="new-password" required/><ErrorNotice message={error}/><button className="button button-dark auth-submit" disabled={busy}>{busy?'CREATING ACCOUNT…':'CREATE ACCOUNT'} <ArrowRight size={17}/></button><p className="auth-switch">Already a user? <Link to="/login" state={{from:location.state?.from}}>Log in here</Link></p></form></AuthFrame>
 }
 
 export function ForgotPasswordPage() {
@@ -105,7 +171,7 @@ export function ResetPasswordPage() {
 }
 
 export function AccountPage() {
-  const {user,logout}=useAuth();const navigate=useNavigate();const[busy,setBusy]=useState(false);const[message,setMessage]=useState('');const[error,setError]=useState('')
+  const {user,logout}=useAuth();const navigate=useNavigate();const[busy,setBusy]=useState(false);const[error,setError]=useState('')
   if(!user)return <Navigate to="/login" replace/>
-  return <main className="page-shell account-page"><div className="page-kicker">FRESHMART / <span>YOUR ACCOUNT</span></div><div className="account-banner"><div className="eyebrow">GOOD TO HAVE YOU HERE</div><h1>Hello,<br/><em>{user.fullName.split(' ')[0]}.</em></h1><p>Your FreshMart account is ready for its next good grocery run.</p></div><div className="account-grid"><section className="account-card"><div className="eyebrow">YOUR DETAILS</div><h2>The essentials.</h2><p><span>EMAIL</span>{user.email}</p><p><span>MOBILE</span>{user.mobile}</p><p><span>ACCOUNT</span>{user.role}</p><Link to="/orders" className="button button-dark">VIEW ORDER HISTORY</Link>{user.role==='ADMIN'&&<Link to="/admin" className="button button-dark">OPEN ADMIN WORKSPACE</Link>}<button className="button account-logout" onClick={async()=>{await logout();navigate('/login',{replace:true})}}>SIGN OUT</button></section><form className="account-card account-password" onSubmit={async e=>{e.preventDefault();const values=Object.fromEntries(new FormData(e.currentTarget).entries());setBusy(true);setError('');setMessage('');try{await api.put('/auth/change-password',values);setMessage('Password changed. Your other sessions have been signed out.');e.currentTarget.reset()}catch(err){setError(getApiErrorMessage(err,'Could not change your password.'))}finally{setBusy(false)}}}><div className="eyebrow">KEEP IT SECURE</div><h2>Change password.</h2><AuthField label="CURRENT PASSWORD" name="currentPassword" type="password" autoComplete="current-password" required/><AuthField label="NEW PASSWORD" name="newPassword" type="password" minLength={8} maxLength={72} pattern="(?=.*[a-z])(?=.*[A-Z])(?=.*[0-9])(?=.*[^A-Za-z0-9]).{8,72}" autoComplete="new-password" required/><AuthField label="CONFIRM NEW PASSWORD" name="confirmPassword" type="password" minLength={8} maxLength={72} autoComplete="new-password" required/><ErrorNotice message={error}/>{message&&<p className="auth-success">{message}</p>}<button className="button button-dark" disabled={busy}>{busy?'UPDATING…':'UPDATE PASSWORD'} <ArrowRight size={17}/></button></form></div></main>
+  return <main className="page-shell account-page"><div className="page-kicker">FRESHMART / <span>YOUR ACCOUNT</span></div><div className="account-banner"><div className="eyebrow">GOOD TO HAVE YOU HERE</div><h1>Hello,<br/><em>{user.fullName.split(' ')[0]}.</em></h1><p>Your FreshMart account is ready for its next good grocery run.</p></div><div className="account-grid"><section className="account-card"><div className="eyebrow">YOUR DETAILS</div><h2>The essentials.</h2><p><span>EMAIL</span>{user.email}</p><p><span>MOBILE</span>{user.mobile}</p><p><span>ACCOUNT</span>{user.role}</p><Link to="/orders" className="button button-dark">VIEW ORDER HISTORY</Link>{user.role==='ADMIN'&&<Link to="/admin" className="button button-dark">OPEN ADMIN WORKSPACE</Link>}<button className="button account-logout" onClick={async()=>{try{await logout();navigate('/login',{replace:true})}catch(err){setError(getApiErrorMessage(err,'Could not sign out. Please try again.'))}}}>SIGN OUT</button></section><form className="account-card account-password" onSubmit={async e=>{e.preventDefault();const values=Object.fromEntries(new FormData(e.currentTarget).entries());setBusy(true);setError('');try{await api.put('/auth/change-password',values);await logout();navigate('/login',{replace:true})}catch(err){setError(getApiErrorMessage(err,'Could not change your password.'))}finally{setBusy(false)}}}><div className="eyebrow">KEEP IT SECURE</div><h2>Change password.</h2><AuthField label="CURRENT PASSWORD" name="currentPassword" type="password" autoComplete="current-password" required/><AuthField label="NEW PASSWORD" name="newPassword" type="password" minLength={8} maxLength={72} pattern="(?=.*[a-z])(?=.*[A-Z])(?=.*[0-9])(?=.*[^A-Za-z0-9]).{8,72}" autoComplete="new-password" required/><AuthField label="CONFIRM NEW PASSWORD" name="confirmPassword" type="password" minLength={8} maxLength={72} autoComplete="new-password" required/><ErrorNotice message={error}/><button className="button button-dark" disabled={busy}>{busy?'UPDATING…':'UPDATE PASSWORD'} <ArrowRight size={17}/></button></form></div></main>
 }

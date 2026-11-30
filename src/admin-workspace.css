@@ -1,0 +1,211 @@
+.admin-workspace .admin-workspace-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 16px;
+  margin-bottom: 24px;
+}
+.admin-workspace .admin-workspace-header p {
+  flex: 1;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.admin-workspace .admin-action-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  margin-bottom: 32px;
+}
+.admin-workspace .admin-action-card {
+  text-align: left;
+  cursor: pointer;
+  font: 700 clamp(19px, 3vw, 25px) var(--display);
+}
+.admin-workspace .admin-action-card:hover { background: var(--acid); }
+.admin-workspace .admin-modal {
+  width: min(640px, calc(100% - 32px));
+  max-height: calc(100dvh - 32px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  color: var(--ink);
+}
+.admin-workspace .admin-modal::backdrop { background: rgb(23 23 19 / 65%); }
+.admin-workspace .admin-modal-header,
+.admin-workspace .admin-action-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+}
+.admin-workspace .admin-modal-header { margin-bottom: 20px; }
+.admin-workspace .admin-modal-header h2 { margin: 0; }
+.admin-workspace .admin-action-form { display: grid; gap: 14px; }
+.admin-workspace .admin-action-form p { margin: 0; }
+.admin-workspace .admin-action-form .field-grid:empty { display: none; }
+.admin-workspace .admin-action-form .field-grid > label { min-width: 0; }
+.admin-workspace .admin-action-form select {
+  min-width: 0;
+  border: var(--line);
+  background: var(--paper);
+  padding: 10px;
+}
+.admin-workspace .admin-action-buttons { justify-content: flex-end; }
+.admin-workspace .admin-destructive { background: var(--red); }
+.admin-workspace .admin-modal button:disabled {
+  opacity: .6;
+  cursor: not-allowed;
+  transform: none;
+}
+.admin-workspace .account-grid > * { min-width: 0; }
+.admin-workspace .admin-users p { overflow-wrap: anywhere; }
+@media (max-width: 680px) {
+  .admin-workspace .admin-action-grid { grid-template-columns: minmax(0, 1fr); }
+  .admin-workspace .admin-metrics { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .admin-workspace .admin-metrics > div { min-width: 0; }
+  .admin-workspace .admin-order { grid-template-columns: minmax(0, 1fr) auto; }
+}
+
+.admin-workspace .admin-metrics > .collected-total-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 4px;
+  padding-block: 10px;
+  container-type: inline-size;
+}
+.admin-workspace .collected-total-card > strong,
+.admin-workspace .collected-total-card > small {
+  max-inline-size: 100%;
+  overflow-wrap: anywhere;
+  line-height: 1;
+}
+
+.admin-workspace .admin-action-card {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  min-width: 0;
+  background: var(--paper);
+  transition: background .15s, transform .15s, box-shadow .15s;
+}
+.admin-workspace .admin-action-card:active {
+  transform: translate(2px, 2px);
+  box-shadow: 2px 2px var(--ink);
+}
+.admin-workspace .admin-action-icon {
+  display: grid;
+  place-items: center;
+  flex: 0 0 42px;
+  height: 42px;
+  border: var(--line);
+  background: var(--green);
+}
+.admin-workspace .admin-action-card:nth-child(2) .admin-action-icon { background: var(--red); }
+.admin-workspace .admin-action-card:nth-child(n+5) .admin-action-icon { background: var(--acid); }
+
+.admin-workspace .admin-modal {
+  padding: clamp(16px, 4vw, 28px);
+  box-shadow: var(--shadow);
+}
+.admin-workspace .admin-modal-header {
+  flex-wrap: nowrap;
+  padding-bottom: 16px;
+  border-bottom: var(--line);
+}
+.admin-workspace .admin-modal-header h2 { overflow-wrap: anywhere; }
+.admin-workspace .admin-modal-header .button { flex: none; background: var(--paper); }
+.admin-workspace .admin-action-form .field-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.admin-workspace .admin-action-form .field-grid > label,
+.admin-workspace .admin-category > label {
+  display: grid;
+  align-content: start;
+  gap: 6px;
+  font: 11px var(--mono);
+}
+.admin-workspace :is(.admin-action-form, .admin-category, .admin-order)
+  :is(input:not([type=checkbox]), select, textarea) {
+  width: 100%;
+  min-width: 0;
+  min-height: 42px;
+  border: var(--line);
+  border-radius: 0;
+  padding: 9px 10px;
+  background: var(--paper);
+  color: var(--ink);
+  font: 13px var(--display);
+}
+.admin-workspace .admin-action-form textarea { min-height: 92px; resize: vertical; }
+.admin-workspace .admin-action-form input::placeholder { color: #737166; }
+.admin-workspace .admin-action-form > label,
+.admin-workspace .admin-action-form > p {
+  padding: 10px;
+  border: var(--line);
+  background: var(--paper);
+}
+.admin-workspace .admin-action-form > label { display: flex; align-items: center; gap: 8px; }
+.admin-workspace .admin-action-form input[type=checkbox] { accent-color: var(--ink); }
+.admin-workspace .admin-action-form > p[role=status] { background: var(--green); }
+.admin-workspace .admin-action-form > p[role=alert] { border-left: 5px solid var(--red); }
+.admin-workspace .admin-action-buttons { padding-top: 14px; border-top: var(--line); }
+.admin-workspace .admin-action-buttons .button:not(.button-dark,.admin-destructive) { background: var(--paper); }
+
+.admin-workspace :is(.admin-report-result, .admin-user-result) {
+  min-width: 0;
+  padding: 14px;
+  border: var(--line);
+  background: var(--paper);
+  overflow-wrap: anywhere;
+}
+.admin-workspace .admin-report-result { display: grid; gap: 10px; }
+.admin-workspace .admin-report-result > p:first-child { font: 11px var(--mono); }
+.admin-workspace .admin-report-result strong { font-family: var(--display); }
+.admin-workspace .admin-report-result table { width: 100%; table-layout: fixed; border-collapse: collapse; }
+.admin-workspace .admin-report-result caption { text-align: left; padding-bottom: 6px; font-weight: 700; }
+.admin-workspace .admin-report-result :is(th,td) { text-align: left; padding: 8px 5px; border-bottom: 1px solid var(--ink); }
+.admin-workspace .admin-report-result :is(th,td):last-child { width: 35%; text-align: right; }
+.admin-workspace .admin-report-result thead { background: var(--acid); }
+.admin-workspace .admin-user-result {
+  display: grid;
+  grid-template-columns: minmax(80px, 1fr) minmax(0, 2fr);
+  gap: 9px 12px;
+  margin: 0;
+}
+.admin-workspace .admin-user-result dt { font: 11px var(--mono); }
+.admin-workspace .admin-user-result dd { margin: 0; }
+
+.admin-workspace .admin-list > .admin-product-row,
+.admin-workspace .admin-order {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px 12px;
+  align-items: center;
+  padding-block: 12px;
+  border-bottom: 1px solid var(--ink);
+}
+.admin-workspace :is(.admin-product-row,.admin-order) > span {
+  display: grid;
+  gap: 4px;
+  overflow-wrap: anywhere;
+}
+.admin-workspace :is(.admin-product-row,.admin-order) small { font: 11px var(--mono); }
+.admin-workspace .admin-product-controls { display: flex; flex-wrap: wrap; justify-content: end; gap: 8px; }
+.admin-workspace .admin-product-controls .button { min-height: 38px; padding-inline: 10px; }
+.admin-workspace .admin-order select { width: auto; max-width: 100%; background: var(--green); }
+.admin-workspace .admin-order select:disabled { background: var(--paper); opacity: .62; cursor: not-allowed; }
+.admin-workspace .admin-category { padding-top: 16px; }
+.admin-workspace .admin-category .button { justify-self: start; }
+.admin-workspace :is(.admin-action-card,.admin-action-form input,.admin-action-form textarea,.admin-action-form select,.admin-category input,.admin-order select):focus-visible {
+  outline: 3px solid #357c37;
+  outline-offset: 3px;
+}
+@media (max-width: 680px) {
+  .admin-workspace .admin-action-form .field-grid { grid-template-columns: minmax(0, 1fr); }
+  .admin-workspace .admin-action-form .field-wide { grid-column: auto; }
+  .admin-workspace .admin-list > .admin-product-row { grid-template-columns: minmax(0, 1fr); }
+  .admin-workspace .admin-product-controls { justify-content: start; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .admin-workspace .admin-action-card { transition: none; }
+}
