@@ -8,6 +8,12 @@ export const api = axios.create({
   timeout: 4_000,
 })
 
+// Admin operations can wait for the hosted database pool to establish a connection.
+api.interceptors.request.use(config => {
+  if (config.url?.startsWith('/admin/')) config.timeout = Math.max(config.timeout ?? 0, 25_000)
+  return config
+})
+
 export function getApiErrorMessage(error: unknown, fallback = 'Something went wrong. Please try again.') {
   if (axios.isAxiosError<{ message?: string; error?: string }>(error)) {
     return error.response?.data?.message || error.response?.data?.error || fallback
