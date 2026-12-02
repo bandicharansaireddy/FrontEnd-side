@@ -312,11 +312,12 @@ async function importGuestCart(owner: number, signal: AbortSignal) {
   if (pending.owner !== owner) return
   const mark = JSON.stringify(pending)
   if (!stored) localStorage.setItem(GUEST_IMPORT_KEY, mark)
-  await api.post('/cart/merge', {importId: pending.importId, items}, {signal})
+  const {data} = await api.post<CartSnapshot>('/cart/merge', {importId: pending.importId, items}, {signal})
   if (localStorage.getItem(GUEST_IMPORT_KEY) === mark) {
     localStorage.removeItem(GUEST_CART_KEY)
     localStorage.removeItem(GUEST_IMPORT_KEY)
   }
+  return data
 }
 
 function App() {
@@ -352,10 +353,10 @@ function App() {
     const options = { signal: request.signal }
     async function initialize(owner: number) {
       try {
-        await importGuestCart(owner, request.signal).catch(error => {
+        const imported = await importGuestCart(owner, request.signal).catch(error => {
           if (!request.signal.aborted) setNotice({message: getApiErrorMessage(error, 'Could not import your guest basket.'), error: true})
         })
-        const {data} = await api.get<CartSnapshot>('/cart', options)
+        const data = imported ?? (await api.get<CartSnapshot>('/cart', options)).data
         if (!request.signal.aborted) setServer(data)
       } catch (error) {
         if (!request.signal.aborted) setNotice({message: getApiErrorMessage(error, 'Could not load your saved basket.'), error: true})
