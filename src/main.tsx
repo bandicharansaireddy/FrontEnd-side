@@ -39,8 +39,8 @@ const toCatalogProduct = (item: CatalogItem, index: number): Product => ({
   category: item.categoryName, color: ['yellow','green','red','orange','pink'][index % 5],
   image: item.imageUrls?.[0] || item.imageUrl || '',
 })
-function useCatalog(enabled = true) {
-  const [items, setItems] = useState(products)
+function useCatalog(enabled = true, allowDemo = true) {
+  const [items, setItems] = useState(allowDemo ? products : [])
   const [loading, setLoading] = useState(true)
   const [catalogMessage, setCatalogMessage] = useState('')
   useEffect(() => {
@@ -49,7 +49,11 @@ function useCatalog(enabled = true) {
     api.get<{ content?: CatalogItem[] } | CatalogItem[]>('/public/products', { params: { page: 0, size: 100 } })
       .then(({ data }) => {
         const rows = Array.isArray(data) ? data : data.content || []
-        if (!active || rows.length === 0) return
+        if (!active || (allowDemo && rows.length === 0)) return
+        if (!allowDemo) {
+          setItems(rows.map(toCatalogProduct))
+          return
+        }
         setItems(rows.map((item, index) => ({
           id: item.id, name: item.name, description: item.description, price: Number(item.priceInr), unit: item.unit, stockQuantity: item.stockQuantity,
           category: item.categoryName, color: ['yellow','green','red','orange','pink'][index % 5],
@@ -57,10 +61,10 @@ function useCatalog(enabled = true) {
         })))
         setCatalogMessage('')
       })
-      .catch(error => { if (active) setCatalogMessage(`${getApiErrorMessage(error, 'Catalog unavailable')} Showing the local demo catalog.`) })
+      .catch(error => { if (active && allowDemo) setCatalogMessage(`${getApiErrorMessage(error, 'Catalog unavailable')} Showing the local demo catalog.`) })
       .finally(() => { if (active) setLoading(false) })
     return () => { active = false }
-  }, [enabled])
+  }, [enabled, allowDemo])
   return { items, loading, catalogMessage }
 }
 
@@ -202,7 +206,39 @@ function Shop({ customer = false }: { customer?: boolean }) {
     </nav>}
   </main>
 }
-function ProductDetail() { const { id } = useParams(); const {items}=useCatalog(); const product = items.find(p=>p.id===Number(id)); const { add, busy } = useCart(); const [qty,setQty]=useState(1); const [added,setAdded]=useState(false); if(!product) return <main className="page-shell empty-state"><h1>That produce is out of season.</h1><Link to="/shop" className="button button-dark">BACK TO THE MARKET</Link></main>; return <main className="page-shell detail-page"><div className="page-kicker"><Link to="/shop">THE MARKET</Link> / {product.category.toUpperCase()} / <span>{product.name.toUpperCase()}</span></div><div className="detail-grid"><div className={`detail-photo ${product.color}`}><img src={product.image} alt={product.name}/>{product.badge && <span className="product-badge">{product.badge}</span>}</div><div className="detail-copy"><div className="eyebrow">✳ FRESH FROM OUR GROWERS</div><h1>{product.name}<em>.</em></h1><p className="detail-unit">Sold by {product.unit} · Grown with care</p><div className="detail-price">{money(product.price)} <small>/ {product.unit}</small></div><p className="detail-description">{product.description}</p><div className="stock-note"><span/> PICKED FRESH — AVAILABLE TODAY</div><div className="detail-actions"><div className="quantity"><button aria-label="Decrease quantity" onClick={()=>setQty(Math.max(1,qty-1))}><Minus size={17}/></button><span>{qty}</span><button aria-label="Increase quantity" onClick={()=>setQty(qty+1)}><Plus size={17}/></button></div><button className="button button-dark" disabled={busy} onClick={async()=>{setAdded(await add(product,qty))}}>{added?'ADDED TO YOUR BASKET ✓':`ADD TO BASKET · ${money(product.price*qty)}`} <ShoppingBasket size={18}/></button></div><div className="detail-perks"><span>✳ Picked at peak</span><span><Truck size={16}/> Delivered with care</span></div></div></div><section className="related"><div className="section-heading"><div><div className="eyebrow">YOU MIGHT ALSO LIKE</div><h2>More good <em>stuff.</em></h2></div><Link to="/shop" className="text-link">VIEW MARKET <ArrowRight size={16}/></Link></div><ProductGrid items={items.filter(p=>p.id!==product.id).slice(0,4)}/></section></main> }
+function ProductDetail() {
+  const { id } = useParams()
+  const { items, loading } = useCatalog(true, false)
+  const productId = Number(id)
+  return <SelectedProductDetail key={id} productId={productId} items={items} loading={loading}/>
+}
+
+function SelectedProductDetail({productId, items, loading}: {productId: number; items: Product[]; loading: boolean}) {
+  const { add, busy } = useCart()
+  const [qty, setQty] = useState(1)
+  const [added, setAdded] = useState(false)
+  const [detail, setDetail] = useState<Product | null>()
+  const listed = items.find(item => item.id === productId)
+  const validId = Number.isSafeInteger(productId) && productId > 0
+
+  useEffect(() => {
+    if (!validId || loading || listed) return
+    const request = new AbortController()
+    api.get<CatalogItem>(`/public/products/${productId}`, {signal: request.signal})
+      .then(({data}) => {
+        if (!request.signal.aborted) setDetail(data.id === productId ? toCatalogProduct(data, 0) : null)
+      })
+      .catch(() => {
+        if (!request.signal.aborted) setDetail(null)
+      })
+    return () => request.abort()
+  }, [validId, productId, loading, listed])
+
+  const product = listed ?? detail
+  if (validId && !product && (loading || detail === undefined)) {
+    return <main className="page-shell empty-state" role="status">Loading fresh picks…</main>
+  }
+  if(!product) return <main className="page-shell empty-state"><h1>That produce is out of season.</h1><Link to="/shop" className="button button-dark">BACK TO THE MARKET</Link></main>; return <main className="page-shell detail-page"><div className="page-kicker"><Link to="/shop">THE MARKET</Link> / {product.category.toUpperCase()} / <span>{product.name.toUpperCase()}</span></div><div className="detail-grid"><div className={`detail-photo ${product.color}`}><img src={product.image} alt={product.name}/>{product.badge && <span className="product-badge">{product.badge}</span>}</div><div className="detail-copy"><div className="eyebrow">✳ FRESH FROM OUR GROWERS</div><h1>{product.name}<em>.</em></h1><p className="detail-unit">Sold by {product.unit} · Grown with care</p><div className="detail-price">{money(product.price)} <small>/ {product.unit}</small></div><p className="detail-description">{product.description}</p><div className="stock-note"><span/> PICKED FRESH — AVAILABLE TODAY</div><div className="detail-actions"><div className="quantity"><button aria-label="Decrease quantity" onClick={()=>setQty(Math.max(1,qty-1))}><Minus size={17}/></button><span>{qty}</span><button aria-label="Increase quantity" onClick={()=>setQty(qty+1)}><Plus size={17}/></button></div><button className="button button-dark" disabled={busy} onClick={async()=>{setAdded(await add(product,qty))}}>{added?'ADDED TO YOUR BASKET ✓':`ADD TO BASKET · ${money(product.price*qty)}`} <ShoppingBasket size={18}/></button></div><div className="detail-perks"><span>✳ Picked at peak</span><span><Truck size={16}/> Delivered with care</span></div></div></div><section className="related"><div className="section-heading"><div><div className="eyebrow">YOU MIGHT ALSO LIKE</div><h2>More good <em>stuff.</em></h2></div><Link to="/shop" className="text-link">VIEW MARKET <ArrowRight size={16}/></Link></div><ProductGrid items={items.filter(p=>p.id!==product.id).slice(0,4)}/></section></main> }
 function Cart() {
   const { cart, change, remove, summary, loading, busy, reload } = useCart()
   const { user } = useAuth()
